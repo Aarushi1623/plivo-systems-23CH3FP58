@@ -1,0 +1,46 @@
+Summary.html:
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Architecture Summary: The Flaky Network</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.6; max-width: 900px; margin: 2rem auto; color: #333; }
+        h1, h2 { color: #1a5f7a; }
+        .highlight { background: #f4f4f4; padding: 15px; border-left: 4px solid #1a5f7a; margin-bottom: 20px; }
+        code { background: #eee; padding: 2px 6px; border-radius: 4px; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <h1>Architecture Summary</h1>
+    <p>This document details the system design utilized to counteract dropped frames, packet reordering, duplication, and intense jitter while minimizing stream delay over a hostile UDP network.</p>
+
+    <h2>1. The Hybrid Recovery Strategy (FEC + ARQ)</h2>
+    <div class="highlight">
+        Relying on just one recovery method is insufficient. FEC alone fails during extended burst losses, and ARQ (NACKs) alone causes massive latency spikes. This system uses a hybrid approach:
+        <ul>
+            <li><strong>Proactive FEC:</strong> The sender transmits a duplicate of <code>seq - 4</code> with every frame. This immediately absorbs standard, short-burst packet drops without requiring a round-trip network request.</li>
+            <li><strong>Reactive ARQ:</strong> If a deep burst wipes out both the primary and FEC packets, the receiver detects the sequence gap and fires a 4-byte NACK back to the sender (Port 47003 -> 47004). The sender retransmits immediately.</li>
+        </ul>
+    </div>
+
+    <h2>2. Time-Mapped Jitter Buffer</h2>
+    <p>To handle severe packet reordering (e.g., packet 101 arriving before packet 100), the receiver does not forward packets immediately. Instead, it implements a strict jitter buffer.</p>
+    <ul>
+        <li>The receiver calculates the exact deadline for the next expected frame using the formula: <code>play_time = T0 + DELAY_MS + (seq * 0.020)</code>.</li>
+        <li>It utilizes the <code>select()</code> system call with a microsecond-precision timeout set to exactly <code>play_time - current_time</code>.</li>
+        <li>Early packets are buffered in memory. When the timeout expires, the exact correct frame is blasted to the harness player.</li>
+    </ul>
+
+    <h2>3. Bandwidth Cap Optimization</h2>
+    <p>The harness enforces a strict <code>&le;2.00x</code> bandwidth limit. Because a raw frame is 160 bytes, we have a tight budget. To afford both FEC and ARQ traffic:</p>
+    <ul>
+        <li><strong>16-bit Compression:</strong> The 4-byte sequence header is compressed to 2 bytes on the wire, making the base packet 162 bytes.</li>
+        <li><strong>FEC Throttling:</strong> Redundant packets are purposefully skipped once every 12 frames, yielding a steady-state overhead of roughly <code>1.96x</code>.</li>
+    </ul>
+
+    <h2>4. Robust Sequence Unwrapping</h2>
+    <p>Because the network transmits a 16-bit sequence number (which wraps every ~65k frames), the receiver must reconstruct the 32-bit sequence expected by the harness. It does this using a sliding-window delta calculation, ensuring that out-of-order packets spanning across a 16-bit epoch boundary are correctly placed in the 32-bit timeline.</p>
+</body>
+</html>

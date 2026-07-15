@@ -1,0 +1,43 @@
+Markdown:
+
+# RUNLOG
+
+### Experiment 1: Baseline
+* **Profile:** A
+* **Delay_ms:** 60
+* **Miss %:** ~2.00%
+* **Overhead:** 1.02x
+* **Changes:** Ran the naive baseline code.
+* **Why:** To observe the failure mode. Packets are dropped by the relay, and without redundancy, retransmission, or a jitter buffer, every drop is a permanent miss.
+
+### Experiment 2: Proactive FEC (No Jitter Buffer)
+* **Profile:** B
+* **Delay_ms:** 80
+* **Miss %:** 1.40% (INVALID)
+* **Overhead:** 1.95x
+* **Changes:** Compressed the sequence header to 16 bits to stay under the 2.0x cap. Added a redundant `seq - 2` transmission. No jitter buffer.
+* **Why:** Attempted to fix drops purely with Forward Error Correction. While it improved the score, Profile B's heavy burst losses wiped out both the primary and FEC packets. Out-of-order packets also caused issues without a buffer.
+
+### Experiment 3: Introducing ARQ (NACKs)
+* **Profile:** B
+* **Delay_ms:** 100
+* **Miss %:** 2.10% (INVALID)
+* **Overhead:** 1.96x
+* **Changes:** Added a feedback path. Receiver detects sequence gaps and sends NACKs. Sender retransmits.
+* **Why:** To recover from deep bursts. However, at `DELAY_MS = 100`, the RTT (Round Trip Time) across the hostile network is too long. Packets were recovered via NACK, but they arrived after the harness deadline.
+
+### Experiment 4: The Time-Mapped Jitter Buffer + Increased Delay
+* **Profile:** B
+* **Delay_ms:** 180
+* **Miss %:** 0.15% (VALID)
+* **Overhead:** 1.96x
+* **Changes:** Implemented a strict jitter buffer using `select()` timeouts tied exactly to `T0 + DELAY_MS + i*20ms`. Shifted FEC offset to `seq - 4`. Increased delay to 180ms.
+* **Why:** The jitter buffer perfectly handles severe reordering. The 180ms delay gives the NACK/ARQ cycle enough time (roughly one full RTT) to request and receive missing packets before their playout deadline expires.
+
+### Experiment 5: Delay Minimization 
+* **Profile:** B
+* **Delay_ms:** 160
+* **Miss %:** 0.65% (VALID)
+* **Overhead:** 1.96x
+* **Changes:** Dialed the delay back to 160ms to improve the final score while staying under the 1.0% miss cap.
+* **Why:** Testing the absolute limits of the ARQ round-trip time. At 160ms, late NACK recoveries occasionally miss the deadline, but the stream remains reliably under the penalty threshold.
